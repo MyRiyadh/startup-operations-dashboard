@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blockcraft</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='10' y='6' fill='%238b5a2b'/%3E%3Crect width='16' height='6' fill='%235daa3c'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0e1a24; font-family: 'Segoe UI', system-ui, sans-serif; }
+  #game-canvas { display: block; width: 100%; height: 100%; }
+
+  .overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    background: rgba(10, 18, 28, 0.82); color: #eef4f8; z-index: 20;
+  }
+  .overlay h1 { font-size: 2.4rem; margin: 0 0 0.4rem; letter-spacing: 2px; }
+  .overlay p { margin: 0.25rem 0; color: #b8c8d4; max-width: 34rem; line-height: 1.5; }
+  .overlay .hint { margin-top: 1.2rem; font-size: 1.05rem; color: #ffd76e; }
+  .overlay kbd {
+    background: #253747; border: 1px solid #46617a; border-bottom-width: 3px;
+    border-radius: 4px; padding: 1px 7px; font-family: inherit; color: #fff;
+  }
+  .hidden { display: none !important; }
+
+  #error-overlay { background: rgba(40, 8, 8, 0.92); z-index: 40; }
+  #error-overlay h1 { color: #ff9d8f; }
+  #error-overlay pre {
+    max-width: 80%; max-height: 30vh; overflow: auto; text-align: left;
+    background: #1c0d0d; border: 1px solid #6b2a2a; border-radius: 6px;
+    padding: 0.8rem 1rem; color: #ffc9c0; font-size: 0.8rem; white-space: pre-wrap;
+  }
+  #error-overlay button {
+    margin-top: 1rem; padding: 0.55rem 1.6rem; font-size: 1rem; cursor: pointer;
+    background: #a33; color: #fff; border: none; border-radius: 6px;
+  }
+
+  #crosshair {
+    position: fixed; left: 50%; top: 50%; width: 18px; height: 18px;
+    transform: translate(-50%, -50%); pointer-events: none; z-index: 10;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ""; position: absolute; background: rgba(255,255,255,0.85);
+    mix-blend-mode: difference;
+  }
+  #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  #crosshair::after { left: 0; top: 8px; width: 18px; height: 2px; }
+
+  #hotbar {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; gap: 6px; z-index: 10; padding: 6px;
+    background: rgba(0,0,0,0.35); border-radius: 8px;
+  }
+  .slot {
+    width: 46px; height: 46px; border-radius: 6px; position: relative;
+    border: 2px solid rgba(255,255,255,0.25); box-sizing: border-box;
+  }
+  .slot.selected { border-color: #fff; box-shadow: 0 0 8px rgba(255,255,255,0.6); }
+  .slot span {
+    position: absolute; left: 4px; top: 2px; font-size: 0.7rem;
+    color: rgba(255,255,255,0.85); text-shadow: 0 1px 2px #000;
+  }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%);
+    background: rgba(0,0,0,0.65); color: #ffe9a8; padding: 6px 16px;
+    border-radius: 6px; font-size: 0.95rem; z-index: 15; pointer-events: none;
+    opacity: 0; transition: opacity 0.25s;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<div id="crosshair" class="hidden"></div>
+<div id="hotbar" class="hidden"></div>
+<div id="toast"></div>
+
+<div id="start-overlay" class="overlay">
+  <h1>BLOCKCRAFT</h1>
+  <p>A tiny Minecraft-style voxel world that refuses to crash.</p>
+  <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Space</kbd> jump &nbsp; <kbd>1</kbd>–<kbd>5</kbd>/wheel pick block</p>
+  <p>Left click: break &nbsp;·&nbsp; Right click: place &nbsp;·&nbsp; <kbd>R</kbd> respawn &nbsp;·&nbsp; <kbd>Esc</kbd> pause</p>
+  <p class="hint" id="start-hint">Click anywhere to play</p>
+</div>
+
+<div id="error-overlay" class="overlay hidden">
+  <h1>Something went wrong</h1>
+  <p>The game hit an unexpected error and stopped itself safely. Your world was saved if possible.</p>
+  <pre id="error-detail"></pre>
+  <button onclick="location.reload()">Reload game</button>
+</div>
+
+<script>
+  // Fail-safe error trap: defined before any game code loads, so even a
+  // failure to load three.js or a syntax-level crash ends in a readable
+  // overlay instead of a frozen black screen.
+  (function () {
+    window.__gameErrors = [];
+    window.showFatalError = function (message) {
+      try {
+        window.__gameErrors.push(String(message));
+        if (window.__onFatalError) { try { window.__onFatalError(); } catch (e) { /* keep going */ } }
+        var overlay = document.getElementById('error-overlay');
+        var detail = document.getElementById('error-detail');
+        if (detail) detail.textContent = String(message);
+        if (overlay) overlay.classList.remove('hidden');
+        var start = document.getElementById('start-overlay');
+        if (start) start.classList.add('hidden');
+      } catch (e) { /* last resort: nothing left to do */ }
+    };
+    window.addEventListener('error', function (ev) {
+      window.showFatalError(ev.message + (ev.filename ? '\n' + ev.filename + ':' + ev.lineno : ''));
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      var reason = ev && ev.reason;
+      window.showFatalError('Unhandled rejection: ' + (reason && reason.stack ? reason.stack : reason));
+    });
+  })();
+</script>
+<script src="libs/three.min.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
